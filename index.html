@@ -1,0 +1,210 @@
+<!-- index.html -->
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>твой рандомный проект</title>
+<style>
+  html,body{height:100%;margin:0;background:#0b0f14;color:#fff;font-family:Inter,Segoe UI,Arial}
+  canvas{display:block;width:100%;height:100%}
+  .overlay{
+    position:fixed;left:16px;top:16px;padding:8px 12px;border-radius:10px;
+    background:rgba(0,0,0,0.35);backdrop-filter:blur(6px);font-size:13px;
+  }
+  .hint{opacity:.6;font-size:12px;margin-top:6px}
+</style>
+</head>
+<body>
+<div class="overlay">⌁ Нажми/перетащи / Удари пробел <div class="hint">Просто смотри</div></div>
+<canvas id="c"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W = canvas.width = innerWidth;
+  let H = canvas.height = innerHeight;
+  const TAU = Math.PI * 2;
+
+  // --- state
+  const blobs = [];
+  let t = 0;
+  let hueBase = 200 + Math.random()*120;
+  let mouse = {x: W/2, y: H/2, down:false, vx:0, vy:0};
+  let last = performance.now();
+
+  // --- helpers
+  function rand(a=0,b=1){ return a + Math.random()*(b-a) }
+  function noiseSeed(x){ return Math.sin(x*12.9898)*43758.5453 % 1 }
+
+  // --- blob factory
+  function createBlob(x,y,rx,ry,life=400){
+    const n = Math.floor(rand(5,12));
+    const pts = [];
+    for(let i=0;i<n;i++){
+      const ang = i/n*TAU;
+      pts.push({
+        a: ang,
+        r: 1 + Math.random()*0.8,
+        off: rand(0,1000)
+      });
+    }
+    return {x,y,rx,ry,pts,age:0,life,dr:rand(-0.005,0.005),h: (hueBase+rand(-40,40))%360};
+  }
+
+  // --- spawn initial
+  for(let i=0;i<6;i++){
+    blobs.push(createBlob(rand(W*0.2,W*0.8), rand(H*0.2,H*0.8), rand(40,140), rand(30,120), rand(300,800)));
+  }
+
+  // --- draw blob
+  function drawBlob(b, dt){
+    b.age += dt;
+    const lifeRatio = Math.min(1, b.age / b.life);
+    const alpha = (1 - lifeRatio) * 0.9;
+    const cx = b.x + Math.sin(b.age * 0.002 + b.pts[0].off) * 10;
+    const cy = b.y + Math.cos(b.age * 0.002 + b.pts[1].off) * 10;
+
+    ctx.beginPath();
+    const steps = b.pts.length;
+    for(let i=0;i<steps;i++){
+      const p = b.pts[i];
+      const angle = p.a + Math.sin((b.age*0.003)+p.off) * (0.15 + 0.15*Math.sin(b.age*0.001 + i));
+      const rr = (1 + Math.sin(b.age*0.002 + i + p.off)*0.25) * (i%2?b.rx:b.ry) * p.r;
+      const x = cx + Math.cos(angle) * rr;
+      const y = cy + Math.sin(angle) * rr;
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.closePath();
+
+    // gradient fill
+    const g = ctx.createRadialGradient(cx,cy,10,cx,cy, Math.max(b.rx,b.ry)*1.2);
+    g.addColorStop(0, `hsla(${b.h},70%,60%,${alpha})`);
+    g.addColorStop(0.6, `hsla(${(b.h+30)%360},60%,45%,${alpha*0.6})`);
+    g.addColorStop(1, `hsla(${(b.h+90)%360},50%,8%,${alpha*0.05})`);
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // subtle stroke
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = `hsla(${b.h},30%,15%,${alpha*0.35})`;
+    ctx.stroke();
+
+    // wobble
+    b.rx *= 0.999 + b.dr;
+    b.ry *= 0.999 - b.dr;
+  }
+
+  // --- interaction
+  addEventListener('mousemove', e => {
+    mouse.vx = e.clientX - mouse.x;
+    mouse.vy = e.clientY - mouse.y;
+    mouse.x = e.clientX; mouse.y = e.clientY;
+  });
+  addEventListener('mousedown', e => {
+    mouse.down = true;
+    // spawn ripple
+    for(let i=0;i<4;i++){
+      blobs.push(createBlob(mouse.x + rand(-40,40), mouse.y + rand(-40,40), rand(20,90), rand(20,90), rand(200,600)));
+    }
+  });
+  addEventListener('mouseup', e => { mouse.down = false; });
+  addEventListener('touchstart', e => {
+    const p = e.touches[0];
+    mouse.x = p.clientX; mouse.y = p.clientY; mouse.down = true;
+    for(let i=0;i<3;i++) blobs.push(createBlob(mouse.x + rand(-60,60), mouse.y + rand(-60,60), rand(30,120), rand(30,120), rand(200,800)));
+  }, {passive:true});
+  addEventListener('touchmove', e => {
+    const p = e.touches[0];
+    mouse.x = p.clientX; mouse.y = p.clientY;
+  }, {passive:true});
+
+  addEventListener('keydown', e => {
+    if(e.code === 'Space'){
+      // burst
+      for(let i=0;i<12;i++){
+        blobs.push(createBlob(rand(0,W), rand(0,H), rand(10,220), rand(10,220), rand(200,1000)));
+      }
+    }
+    if(e.key === 'c') {
+      // clear and quiet
+      blobs.length = 0;
+    }
+    if(e.key === 'f') {
+      // flip palette
+      hueBase = (hueBase + 137) % 360;
+    }
+  });
+
+  // --- resize
+  addEventListener('resize', () => {
+    W = canvas.width = innerWidth;
+    H = canvas.height = innerHeight;
+  });
+
+  // --- main loop
+  function frame(now){
+    const dt = Math.min(40, now - last);
+    last = now;
+    t += dt;
+
+    // background (soft fading trails)
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = `rgba(6,8,12,${0.12 + Math.abs(Math.sin(t*0.0002))*0.06})`;
+    ctx.fillRect(0,0,W,H);
+
+    // subtle moving blur lights (parallax)
+    for(let i=0;i<3;i++){
+      const sx = (Math.sin(t*0.0002 + i*1.7) + 1) * W * 0.5 + Math.cos(i + t*0.00013)*40;
+      const sy = (Math.cos(t*0.00015 + i*2.1) + 1) * H * 0.5 + Math.sin(i + t*0.00011)*40;
+      const r = 120 + 90*Math.sin(t*0.00021 + i*2.3);
+      const grad = ctx.createRadialGradient(sx,sy,10,sx,sy,r);
+      grad.addColorStop(0, `hsla(${(hueBase + i*60)%360},60%,45%,0.08)`);
+      grad.addColorStop(1, `hsla(${(hueBase + i*60)%360},50%,10%,0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(sx-r, sy-r, r*2, r*2);
+    }
+
+    // update blobs list
+    for(let i = blobs.length-1; i>=0; i--){
+      const b = blobs[i];
+      drawBlob(b, dt);
+      if(b.age > b.life) blobs.splice(i,1);
+    }
+
+    // subtle cursor-following halo
+    ctx.beginPath();
+    const haloR = 18 + Math.abs(Math.sin(t*0.001))*10 + (mouse.down?14:0);
+    ctx.arc(mouse.x, mouse.y, haloR, 0, TAU);
+    ctx.fillStyle = `hsla(${(hueBase+20)%360},70%,60%,0.08)`;
+    ctx.fill();
+
+    // every few seconds, auto-spawn drifting blobs
+    if(Math.random() < 0.02) {
+      blobs.push(createBlob(rand(0,W), rand(0,H), rand(20,180), rand(20,140), rand(300,900)));
+    }
+
+    // tiny floating text that reveals itself softly (easter)
+    if(Math.floor(t/2000) % 7 === 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.04 + Math.abs(Math.sin(t*0.0007))*0.06;
+      ctx.font = "700 120px serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = `hsla(${(hueBase+200)%360},50%,55%,0.06)`;
+      ctx.fillText("—  —  —", W*0.5, H*0.6 + Math.sin(t*0.0008)*20);
+      ctx.restore();
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  requestAnimationFrame(frame);
+
+  // tiny console oddity (leave it)
+  console.log("%c╔═════════════════════════════╗", "color:#88f; font-weight:bold");
+  console.log("%c│  keep it weird, Ваня.       │", "color:#9fd; font-weight:bold");
+  console.log("%c╚═════════════════════════════╝", "color:#88f; font-weight:bold");
+})();
+</script>
+</body>
+</html>
